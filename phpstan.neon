@@ -9,7 +9,18 @@ parameters:
         # PHPStan 2.x incorrectly treats it as an annotation tag.
         - '#PHPDoc tag @unlink has invalid value#'
 
-        # RouteRegistrar::$namedRoutes is written via PHP pass-by-reference (&$ref)
-        # and read externally through that reference by Router. PHPStan cannot
-        # trace reads through PHP references — this is a known PHPStan limitation.
-        - '#Property Luany\\Core\\Routing\\RouteRegistrar::\$namedRoutes is never read, only written#'
+        # RouteRegistrar::$namedRoutes is written through a reference (&$ref) that
+        # Router reads; PHPStan cannot follow reads through references. Whether it
+        # reports this depends on the analysed set, so an unmatched pattern is fine.
+        -
+            identifier: property.onlyWritten
+            path: src/Routing/RouteRegistrar.php
+            reportUnmatched: false
+
+        # Psr17 discovers optional PSR-17 factories with class_exists() before
+        # instantiating them; guzzlehttp/psr7 is not a dependency.
+        -
+            identifier: class.notFound
+            message: '#GuzzleHttp\\Psr7\\HttpFactory#'
+            path: src/Psr/Psr17.php
+            reportUnmatched: false
