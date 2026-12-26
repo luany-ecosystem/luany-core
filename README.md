@@ -1,8 +1,11 @@
 # luany/core
 
+[![Packagist](https://img.shields.io/packagist/v/luany/core)](https://packagist.org/packages/luany/core) [![CI](https://github.com/luany-ecosystem/luany-core/actions/workflows/ci.yml/badge.svg)](https://github.com/luany-ecosystem/luany-core/actions/workflows/ci.yml) [![PHP](https://img.shields.io/packagist/dependency-v/luany/core/php)](https://packagist.org/packages/luany/core) [![License](https://img.shields.io/packagist/l/luany/core)](LICENSE)
+
+**Documentation:** [docs.luany.dev](https://docs.luany.dev) (English · Português)
+
 **HTTP Request/Response, Router, Middleware Pipeline, CORS, Rate Limiting, and Route Caching for the Luany ecosystem.**
 
-**Version**: v1.0.0 &nbsp;|&nbsp; **PHP**: >= 8.2 &nbsp;|&nbsp; **License**: MIT
 **Author**: António Ambrósio Ngola &nbsp;|&nbsp; **Org**: [luany-ecosystem](https://github.com/luany-ecosystem)
 
 ---
