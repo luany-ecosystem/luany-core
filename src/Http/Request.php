@@ -27,6 +27,8 @@ class Request
     private array $server;
     /** @var array<string, mixed> */
     private array $cookies;
+    /** @var array<string, mixed> Values attached while the request is handled (e.g. the matched route) */
+    private array $attributes = [];
 
     /** @var array<int, string> Trusted proxy IPs / CIDR ranges (IPv4 or IPv6) */
     private static array $trustedProxies = [];
@@ -297,6 +299,20 @@ class Request
     public function cookie(string $key, mixed $default = null): mixed
     {
         return $this->cookies[$key] ?? $default;
+    }
+
+    /**
+     * A value attached to this request while it is handled. The router sets
+     * 'route' to the matched route: ['method', 'uri', 'name', 'cache'].
+     */
+    public function attribute(string $key, mixed $default = null): mixed
+    {
+        return array_key_exists($key, $this->attributes) ? $this->attributes[$key] : $default;
+    }
+
+    public function setAttribute(string $key, mixed $value): void
+    {
+        $this->attributes[$key] = $value;
     }
 
     public function hasCookie(string $key): bool
