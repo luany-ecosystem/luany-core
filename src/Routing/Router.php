@@ -369,6 +369,13 @@ class Router
                 || $route['method'] === 'ANY'
                 || ($isHead && $route['method'] === 'GET')
             ) {
+                $request->setAttribute('route', [
+                    'method' => $route['method'],
+                    'uri'    => $route['uri'],
+                    'name'   => $route['name'] ?? null,
+                    'cache'  => $route['cache'] ?? null,
+                ]);
+
                 $params = $this->resolveBindings(
                     $this->extractParams($matches)
                 );
