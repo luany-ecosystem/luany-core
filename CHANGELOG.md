@@ -6,7 +6,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [Unreleased]
+## [1.5.0] — 2026-12-27
 
 ### Added
 - **`->cache(ttl: …, tags: […])` on a route**: marks the page for luany/framework's automatic page cache (1.17).
