@@ -349,50 +349,25 @@ class Router
     {
         $request ??= Request::fromGlobals();
 
-        $method         = $request->method();
-        $uri            = $request->uri();
-        $allowedMethods = [];
+        $method = $request->method();
+        $uri    = $request->uri();
+        [$route, $matches, $allowedMethods] = $this->find($method, $uri);
 
-        // RFC 9110 §9.3.2: HEAD is handled like GET, without a body.
-        $isHead = $method === 'HEAD';
+        if ($route !== null) {
+            $request->setAttribute('route', self::describe($route));
 
-        foreach ($this->routes as $route) {
-            $pattern = $this->compilePattern($route['uri']);
+            $params = $this->resolveBindings(
+                $this->extractParams($matches)
+            );
+            $params = $this->coerceScalarParams($route['action'], $params, $method, $uri);
 
-            if (!preg_match($pattern, $uri, $matches)) {
-                continue; // URI does not match — skip
-            }
+            $response = (new Pipeline($this->resolver))
+                ->send($request)
+                ->through($route['middleware'])
+                ->then(fn(Request $req) => $this->executeAction($route['action'], $req, $params));
 
-            // URI matches — check method
-            if (
-                $route['method'] === $method
-                || $route['method'] === 'ANY'
-                || ($isHead && $route['method'] === 'GET')
-            ) {
-                $request->setAttribute('route', [
-                    'method' => $route['method'],
-                    'uri'    => $route['uri'],
-                    'name'   => $route['name'] ?? null,
-                    'cache'  => $route['cache'] ?? null,
-                ]);
-
-                $params = $this->resolveBindings(
-                    $this->extractParams($matches)
-                );
-                $params = $this->coerceScalarParams($route['action'], $params, $method, $uri);
-
-                $response = (new Pipeline($this->resolver))
-                    ->send($request)
-                    ->through($route['middleware'])
-                    ->then(fn(Request $req) => $this->executeAction($route['action'], $req, $params));
-
-                return $isHead ? $response->body('') : $response;
-            }
-
-            // URI matches but method does not — record for potential 405
-            if ((string) $route['method'] !== 'ANY') {
-                $allowedMethods[] = $route['method'];
-            }
+            // RFC 9110 §9.3.2: HEAD is handled like GET, without a body.
+            return $method === 'HEAD' ? $response->body('') : $response;
         }
 
         // URI was found but method is not supported → 405
@@ -402,6 +377,80 @@ class Router
 
         // No route matched at all → 404
         throw new RouteNotFoundException($method, $uri);
+    }
+
+    /**
+     * The route handle() would run for $request — method, uri, name and
+     * cache settings, as in the "route" request attribute — or null. Runs
+     * nothing: no binding, no middleware, no action.
+     *
+     * @return array{method: string, uri: string, name: ?string, cache: ?array{ttl: int, tags: array<int, string>}}|null
+     */
+    public function match(Request $request): ?array
+    {
+        $route = $this->find($request->method(), $request->uri())[0];
+
+        return $route === null ? null : self::describe($route);
+    }
+
+    /** Whether any route asked for the page cache (->cache()). */
+    public function hasCachedRoutes(): bool
+    {
+        foreach ($this->routes as $route) {
+            if (isset($route['cache'])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The first route for $method and $uri, its URI matches, and the methods
+     * of routes whose URI matched with another method (for a 405).
+     *
+     * @return array{0: array<string, mixed>|null, 1: array<int|string, string>, 2: array<int, string>}
+     */
+    private function find(string $method, string $uri): array
+    {
+        $allowedMethods = [];
+        $isHead = $method === 'HEAD';
+
+        foreach ($this->routes as $route) {
+            if (!preg_match($this->compilePattern($route['uri']), $uri, $matches)) {
+                continue; // URI does not match — skip
+            }
+
+            // URI matches — check method (HEAD is handled like GET)
+            if (
+                $route['method'] === $method
+                || $route['method'] === 'ANY'
+                || ($isHead && $route['method'] === 'GET')
+            ) {
+                return [$route, $matches, []];
+            }
+
+            // URI matches but method does not — record for potential 405
+            if ((string) $route['method'] !== 'ANY') {
+                $allowedMethods[] = (string) $route['method'];
+            }
+        }
+
+        return [null, [], $allowedMethods];
+    }
+
+    /**
+     * @param array<string, mixed> $route
+     * @return array{method: string, uri: string, name: ?string, cache: ?array{ttl: int, tags: array<int, string>}}
+     */
+    private static function describe(array $route): array
+    {
+        return [
+            'method' => (string) $route['method'],
+            'uri'    => (string) $route['uri'],
+            'name'   => $route['name'] ?? null,
+            'cache'  => $route['cache'] ?? null,
+        ];
     }
 
     /**

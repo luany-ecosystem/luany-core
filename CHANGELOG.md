@@ -13,6 +13,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   - The settings are stored on the route and survive the route cache.
   - The TTL is required, and must be at least 1 second.
 - **`Request::attribute()` / `setAttribute()`**: values attached to a request while it is handled. The router sets `route` to the matched route (`method`, `uri`, `name`, `cache`), so middleware can see which route ran.
+- **`Router::match(Request)`**: the route `handle()` would run for a request (`method`, `uri`, `name`, `cache`), or null. It runs nothing: no binding, no middleware, no action.
+- **`Router::hasCachedRoutes()`**: whether any route uses `->cache()`.
 
 ## [1.4.0] — 2026-11-16
 
