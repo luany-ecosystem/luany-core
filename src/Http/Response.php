@@ -112,7 +112,9 @@ class Response
         array $headers = [],
         int $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
     ): self {
-        $headers['Content-Type'] = 'application/json; charset=UTF-8';
+        if (!in_array('content-type', array_map(static fn (int|string $name): string => strtolower((string) $name), array_keys($headers)), true)) {
+            $headers['Content-Type'] = 'application/json; charset=UTF-8';
+        }
         $body = json_encode($data, $flags | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
         return new self($body, $status, $headers);
     }
@@ -189,6 +191,12 @@ class Response
     ): self {
         if ($name === '' || preg_match('/[=,; \t\r\n\013\014]/', $name) === 1) {
             throw new \InvalidArgumentException("Invalid cookie name [{$name}].");
+        }
+
+        foreach (['path' => $path, 'domain' => $domain] as $attribute => $given) {
+            if (preg_match('/[;\x00-\x1F\x7F]/', $given) === 1) {
+                throw new \InvalidArgumentException("Invalid cookie {$attribute} [{$given}].");
+            }
         }
 
         $sameSite = ucfirst(strtolower($sameSite));

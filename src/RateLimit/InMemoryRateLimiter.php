@@ -41,6 +41,9 @@ class InMemoryRateLimiter implements RateLimiterInterface
      */
     private static array $store = [];
 
+    /** Number of keys that starts the next clean-up. */
+    private static int $pruneAt = 1000;
+
     public function attempt(string $key, int $maxAttempts, int $decaySeconds): bool
     {
         $now = time();
@@ -55,7 +58,13 @@ class InMemoryRateLimiter implements RateLimiterInterface
 
         self::$store[$key]['hits']++;
 
-        return self::$store[$key]['hits'] <= $maxAttempts;
+        // Long-running workers: forget the windows that have ended.
+        if (count(self::$store) >= self::$pruneAt) {
+            self::$store   = array_filter(self::$store, static fn (array $window): bool => $window['resetsAt'] > $now);
+            self::$pruneAt = max(1000, 2 * count(self::$store));
+        }
+
+        return (self::$store[$key]['hits'] ?? 1) <= $maxAttempts;
     }
 
     public function remaining(string $key, int $maxAttempts): int
@@ -96,6 +105,7 @@ class InMemoryRateLimiter implements RateLimiterInterface
      */
     public static function flush(): void
     {
-        self::$store = [];
+        self::$store   = [];
+        self::$pruneAt = 1000;
     }
 }

@@ -75,8 +75,14 @@ class Router
      */
     private $invoker = null;
 
+    /** @var (\Closure(Request, \Closure(): Response): Response)|null */
+    private ?\Closure $aroundAction = null;
+
     /** @var array<string, string> Compiled regex cache keyed by route URI */
     private array $patternCache = [];
+
+    /** @var array{static: array<string, list<int>>, dynamic: array<string, list<int>>, depth: int}|null Built on the first match, or loaded from the route cache */
+    private ?array $index = null;
 
     // ── Resolver (dependency injection hook) ──────────────────────────────────
 
@@ -110,6 +116,18 @@ class Router
     public function setInvoker(?callable $invoker): void
     {
         $this->invoker = $invoker;
+    }
+
+    /**
+     * Run something around the route's action: after every middleware let the
+     * request through, before any middleware sees the response. luany/framework
+     * uses it for the page cache.
+     *
+     * @param (\Closure(Request, \Closure(): Response): Response)|null $around gets the request the action gets, and the action
+     */
+    public function aroundAction(?\Closure $around): void
+    {
+        $this->aroundAction = $around;
     }
 
     // ── Group context ──────────────────────────────────────────────────────────
@@ -155,7 +173,15 @@ class Router
         $prefix = $this->getCurrentPrefix();
         $uri    = $prefix . '/' . ltrim($uri, '/');
         $uri    = '/' . trim($uri, '/');
-        if ($uri === '') $uri = '/'; // @phpstan-ignore identical.alwaysFalse
+
+        // Such a route never matched: its pattern does not compile.
+        preg_match_all('/\{([a-zA-Z_][a-zA-Z0-9_]*)\}/', $uri, $names);
+        if (count($names[1]) !== count(array_unique($names[1]))) {
+            throw new \InvalidArgumentException(
+                "Route [{$uri}] uses the same parameter name twice. In a nested resource, name the inner one: "
+                . "Route::resource('posts/{post}/comments', CommentController::class, ['parameter' => 'comment'])."
+            );
+        }
 
         $middleware = $this->getCurrentMiddleware();
 
@@ -169,6 +195,7 @@ class Router
 
         $index = count($this->routes);
         $this->routes[$index] = $route;
+        $this->index = null;
 
         if ($name !== null) {
             $this->namedRoutes[$name] = $uri;
@@ -303,6 +330,7 @@ class Router
         $this->routes       = $data['routes'];
         $this->namedRoutes  = $data['named'];
         $this->patternCache = [];
+        $this->index        = $data['index'] ?? null; // null: cache written before luany/core 1.6
 
         foreach ($data['models'] ?? [] as $param => $modelClass) {
             $this->bindModel($param, $modelClass);
@@ -364,7 +392,11 @@ class Router
             $response = (new Pipeline($this->resolver))
                 ->send($request)
                 ->through($route['middleware'])
-                ->then(fn(Request $req) => $this->executeAction($route['action'], $req, $params));
+                ->then(function (Request $req) use ($route, $params): Response {
+                    $action = fn (): Response => $this->executeAction($route['action'], $req, $params);
+
+                    return $this->aroundAction === null ? $action() : ($this->aroundAction)($req, $action);
+                });
 
             // RFC 9110 §9.3.2: HEAD is handled like GET, without a body.
             return $method === 'HEAD' ? $response->body('') : $response;
@@ -384,7 +416,7 @@ class Router
      * cache settings, as in the "route" request attribute — or null. Runs
      * nothing: no binding, no middleware, no action.
      *
-     * @return array{method: string, uri: string, name: ?string, cache: ?array{ttl: int, tags: array<int, string>}}|null
+     * @return array{method: string, uri: string, name: ?string, cache: ?array{ttl: int, tags: array<int, string>, vary?: array<int, string>}}|null
      */
     public function match(Request $request): ?array
     {
@@ -415,8 +447,13 @@ class Router
     {
         $allowedMethods = [];
         $isHead = $method === 'HEAD';
+        $uri    = self::decodePath($uri);
 
-        foreach ($this->routes as $route) {
+        $this->index ??= RouteIndex::build($this->routes);
+
+        foreach (RouteIndex::candidates($this->index, $uri) as $position) {
+            $route = $this->routes[$position];
+
             if (!preg_match($this->compilePattern($route['uri']), $uri, $matches)) {
                 continue; // URI does not match — skip
             }
@@ -441,7 +478,7 @@ class Router
 
     /**
      * @param array<string, mixed> $route
-     * @return array{method: string, uri: string, name: ?string, cache: ?array{ttl: int, tags: array<int, string>}}
+     * @return array{method: string, uri: string, name: ?string, cache: ?array{ttl: int, tags: array<int, string>, vary?: array<int, string>}}
      */
     private static function describe(array $route): array
     {
@@ -465,6 +502,21 @@ class Router
     // ── Private helpers ────────────────────────────────────────────────────────
 
     /**
+     * "/tags/S%C3%A3o%20Tom%C3%A9" → "/tags/São Tomé": what routes are written
+     * with and actions expect. An encoded "/" or NUL stays encoded, so it can
+     * neither add a segment nor reach a file path; so does invalid UTF-8.
+     */
+    private static function decodePath(string $uri): string
+    {
+        if (!str_contains($uri, '%')) {
+            return $uri;
+        }
+        $decoded = rawurldecode((string) preg_replace('/%(2F|00)/i', '%25$1', $uri));
+
+        return preg_match('//u', $decoded) === 1 ? $decoded : $uri;
+    }
+
+    /**
      * Compile a route URI into a regex. Static segments are escaped with
      * preg_quote(), so "/v1.0/x" does not match "/v1X0/x".
      */
@@ -485,7 +537,7 @@ class Router
             }
         }
 
-        return $this->patternCache[$uri] = '#^' . $pattern . '$#';
+        return $this->patternCache[$uri] = '#^' . $pattern . '$#D'; // D: a line break at the end is not the end
     }
 
     /**

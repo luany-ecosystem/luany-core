@@ -97,11 +97,30 @@ class Pipeline
     {
         $pipeline = array_reduce(
             array_reverse($this->middleware),
-            fn(callable $next, $middleware) => fn(Request $req) => $this->resolve($middleware)->handle($req, $next),
-            $destination
+            fn(callable $next, $middleware) => function (Request $req) use ($next, $middleware): Response {
+                $middleware = $this->resolve($middleware);
+                $req->pauseReads(self::isOwn($middleware));
+
+                return $middleware->handle($req, $next);
+            },
+            static function (Request $req) use ($destination): Response {
+                $req->pauseReads(false);
+
+                return $destination($req);
+            }
         );
 
         return $pipeline($this->request);
+    }
+
+    /**
+     * Luany's own middleware (CSRF, rate limits, locale…) attaches nothing to
+     * the request, so what it reads cannot reach the page. A subclass or an
+     * anonymous class (named after its interface) is the application's.
+     */
+    private static function isOwn(MiddlewareInterface $middleware): bool
+    {
+        return preg_match('/^Luany\\\\(Core|Framework\\\\Http)\\\\Middleware\\\\\w+$/D', $middleware::class) === 1;
     }
 
     /**

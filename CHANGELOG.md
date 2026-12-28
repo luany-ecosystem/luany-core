@@ -6,6 +6,33 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [Unreleased]
+
+### Changed
+- **Finding a route no longer tests every route.** The router keeps an index by exact URI and by the literal segments before the first placeholder, and only tests the routes that can match. The first registered route that matches still wins, and 404 and 405 work as before.
+  - `luany optimize` / `Route::cache()` stores the index in the route cache file. Cache files written by earlier versions still load.
+- **Route parameters and static segments are matched decoded.** `/tags/S%C3%A3o%20Tom%C3%A9` gives the action `São Tomé`, and `Route::get('/sobre-nós')` matches what browsers send. An encoded `/` or NUL stays encoded. `$request->uri()` is still the path as sent: middleware that compares it with a text must decode it. Remove any `rawurldecode()` of your own.
+- Needs luany/framework 1.18 when used with it: 1.17 would ignore `vary` and share one page between visitors.
+- A route that uses the same parameter name twice (`/posts/{id}/comments/{id}`) throws when it is registered. It never matched before.
+
+### Added
+- `Router::aroundAction()`: run something around the action, inside every middleware. luany/framework 1.18 uses it for the page cache.
+- `->cache(vary: ['cookie:currency', 'header:X-Country', 'attribute:plan'])`: keep one page for each value of a cookie, a header or an attribute your middleware set.
+- `Request::rawBody()`, for signed webhooks; `Request::hasMalformedJson()`; `Request::attributes()`; `Request::trackReads()` / `reads()`.
+- `Route::resource(..., ['parameter' => 'comment'])` for nested resources.
+- `FileRateLimiter::prune()`; both rate limiters now delete windows that have ended.
+
+### Fixed
+- **A URL such as `/time/12:30` was served as the home page, and `//admin/users` as `/users`.**
+- **A form with `_method[]=x` was a fatal error**, before the application could handle it.
+- Fields of a real `PUT`, `PATCH` or `DELETE` form were lost (multipart needs PHP 8.4).
+- JSON sent as `Application/JSON` or `application/vnd.api+json` was ignored.
+- `_method` had no effect on requests that came through PSR-7 (RoadRunner).
+- A PSR-15 middleware dropped the request's attributes, its `photos[]` uploads and the original body for everything after it.
+- `Route::cache()` could write a file that broke every request, when a `Route::view()` had a closure in its data.
+- A malformed range in the trusted proxies (`10.0.0.0/`) trusted every client. `X-Forwarded-For` with a port, and IPv4 proxies seen as `::ffff:…`, now work.
+- `hasFile('photos')` for `photos[]`; numeric names in `only()` and `all()`; `Response::json()` keeps your `Content-Type`; `cookie()` refuses a `;` in the path or domain.
+
 ## [1.5.0] — 2026-12-27
 
 ### Added
