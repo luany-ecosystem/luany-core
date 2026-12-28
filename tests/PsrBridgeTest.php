@@ -60,6 +60,25 @@ class PsrBridgeTest extends TestCase
 
     // ── PSR-7 conversion ─────────────────────────────────────────────────────
 
+    public function test_an_invalid_host_or_header_is_a_bad_request(): void
+    {
+        foreach ([['HTTP_HOST' => 'foo:99999'], ['HTTP_HOST' => 'foo:bar']] as $server) {
+            $this->assertBadRequest(new Request(method: 'GET', uri: '/', server: $server));
+        }
+        $this->assertBadRequest(new Request(method: 'GET', uri: '/', headers: ['X-Name' => "a\x01\nb"]));
+        $this->assertSame('foo', (new Request(method: 'GET', uri: '/', server: ['HTTP_HOST' => 'foo:80']))->toPsr()->getUri()->getHost());
+    }
+
+    private function assertBadRequest(Request $request): void
+    {
+        try {
+            $request->toPsr();
+            $this->fail('No exception');
+        } catch (\Luany\Core\Exceptions\BadRequestException $e) {
+            $this->assertSame(400, $e->getCode());
+        }
+    }
+
     public function test_request_round_trip(): void
     {
         $request = new Request(

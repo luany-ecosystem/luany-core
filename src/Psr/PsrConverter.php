@@ -2,6 +2,7 @@
 
 namespace Luany\Core\Psr;
 
+use Luany\Core\Exceptions\BadRequestException;
 use Luany\Core\Http\Request;
 use Luany\Core\Http\Response;
 use Psr\Http\Message\ResponseInterface;
@@ -20,19 +21,27 @@ final class PsrConverter
 
     // ── Request ─────────────────────────────────────────────────────────────
 
+    /**
+     * @throws BadRequestException the Host or another header, sent by the client, is not valid in PSR-7
+     */
     public static function toPsrRequest(Request $request): ServerRequestInterface
     {
         $server = $request->serverParams();
         $uri    = self::absoluteUri($request, $server);
 
-        $psr = Psr17::serverRequests()->createServerRequest($request->method(), $uri, $server)
-            ->withQueryParams($request->queryParams())
+        $factory = Psr17::serverRequests();
+        try {
+            $psr = $factory->createServerRequest($request->method(), $uri, $server);
+            foreach ($request->headers() as $name => $value) {
+                $psr = $psr->withHeader((string) $name, (string) $value);
+            }
+        } catch (\InvalidArgumentException $e) {
+            throw new BadRequestException('The request has an invalid address or header: ' . $e->getMessage(), $e);
+        }
+
+        $psr = $psr->withQueryParams($request->queryParams())
             ->withCookieParams($request->cookies())
             ->withAttribute(self::ORIGINAL, $request);
-
-        foreach ($request->headers() as $name => $value) {
-            $psr = $psr->withHeader((string) $name, (string) $value);
-        }
 
         $body = $request->body();
         $psr  = $psr->withParsedBody($body);
