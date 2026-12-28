@@ -78,6 +78,9 @@ class Router
     /** @var array<string, string> Compiled regex cache keyed by route URI */
     private array $patternCache = [];
 
+    /** @var array{static: array<string, list<int>>, dynamic: array<string, list<int>>, depth: int}|null Built on the first match, or loaded from the route cache */
+    private ?array $index = null;
+
     // ── Resolver (dependency injection hook) ──────────────────────────────────
 
     /**
@@ -169,6 +172,7 @@ class Router
 
         $index = count($this->routes);
         $this->routes[$index] = $route;
+        $this->index = null;
 
         if ($name !== null) {
             $this->namedRoutes[$name] = $uri;
@@ -303,6 +307,7 @@ class Router
         $this->routes       = $data['routes'];
         $this->namedRoutes  = $data['named'];
         $this->patternCache = [];
+        $this->index        = $data['index'] ?? null; // null: cache written before luany/core 1.6
 
         foreach ($data['models'] ?? [] as $param => $modelClass) {
             $this->bindModel($param, $modelClass);
@@ -416,7 +421,11 @@ class Router
         $allowedMethods = [];
         $isHead = $method === 'HEAD';
 
-        foreach ($this->routes as $route) {
+        $this->index ??= RouteIndex::build($this->routes);
+
+        foreach (RouteIndex::candidates($this->index, $uri) as $position) {
+            $route = $this->routes[$position];
+
             if (!preg_match($this->compilePattern($route['uri']), $uri, $matches)) {
                 continue; // URI does not match — skip
             }

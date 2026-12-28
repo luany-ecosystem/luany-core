@@ -6,6 +6,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [Unreleased]
+
+### Changed
+- **Finding a route no longer tests every route.** The router keeps an index by exact URI and by the literal segments before the first placeholder, and only tests the routes that can match. The first registered route that matches still wins, and 404 and 405 work as before.
+  - `luany optimize` / `Route::cache()` stores the index in the route cache file. Cache files written by earlier versions still load.
+
 ## [1.5.0] — 2026-12-27
 
 ### Added
