@@ -35,6 +35,9 @@ class Request
     /** @var array<string, true>|null What was read about the visitor since trackReads(); null: not tracking */
     private ?array $reads = null;
 
+    /** Reads are not noted for now (see pauseReads()) */
+    private bool $readsPaused = false;
+
     /** @var array<int, string> Trusted proxy IPs / CIDR ranges (IPv4 or IPv6) */
     private static array $trustedProxies = [];
 
@@ -206,18 +209,34 @@ class Request
     // ── What a page read about its visitor ────────────────────────────────────
 
     /**
-     * Note, from now on, which cookies and headers are read. The page cache
-     * uses it: a page that read something only this visitor has cannot be
-     * shared.
+     * Note, from now on, which cookies, headers and attributes are read. The
+     * page cache uses it: a page that read something only this visitor has
+     * cannot be shared.
      */
     public function trackReads(): void
     {
-        $this->reads = [];
+        $this->reads       = [];
+        $this->readsPaused = false;
+    }
+
+    public function isTrackingReads(): bool
+    {
+        return $this->reads !== null;
+    }
+
+    /**
+     * Stop noting reads for a while, or go on. The pipeline does it around
+     * Luany's own middleware, which passes nothing it read on to the page.
+     */
+    public function pauseReads(bool $paused): void
+    {
+        $this->readsPaused = $paused;
     }
 
     /**
      * What was read since trackReads(): "cookie:theme", "header:user-agent",
-     * "ip"; "cookie:*", "header:*" or "server:*" when everything was.
+     * "attribute:currency", "ip"; "cookie:*", "header:*", "server:*" or
+     * "attribute:*" when everything was.
      *
      * @return list<string>
      */
@@ -228,7 +247,7 @@ class Request
 
     private function noteRead(string $what): void
     {
-        if ($this->reads !== null) {
+        if ($this->reads !== null && !$this->readsPaused) {
             $this->reads[$what] = true;
         }
     }
@@ -461,12 +480,16 @@ class Request
      */
     public function attribute(string $key, mixed $default = null): mixed
     {
+        $this->noteRead('attribute:' . $key);
+
         return array_key_exists($key, $this->attributes) ? $this->attributes[$key] : $default;
     }
 
     /** @return array<string, mixed> */
     public function attributes(): array
     {
+        $this->noteRead('attribute:*');
+
         return $this->attributes;
     }
 

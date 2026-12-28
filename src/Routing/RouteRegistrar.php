@@ -58,6 +58,8 @@ class RouteRegistrar
      *
      *   ->cache(ttl: 600, vary: ['cookie:currency', 'header:X-Country'])
      *
+     * 'attribute:name' is a value your middleware attached with setAttribute().
+     *
      * @param array<int, string> $tags
      * @param array<int, string> $vary
      */
@@ -73,8 +75,8 @@ class RouteRegistrar
         }
 
         foreach ($vary as $name) {
-            if (!is_string($name) || preg_match('/^(cookie|header):[^\s*]+$/', $name) !== 1) {
-                throw new \InvalidArgumentException("cache(): vary takes 'cookie:name' or 'header:Name'.");
+            if (!is_string($name) || preg_match('/^(cookie|header|attribute):[^\s*]+$/', $name) !== 1) {
+                throw new \InvalidArgumentException("cache(): vary takes 'cookie:name', 'header:Name' or 'attribute:name'.");
             }
         }
 

@@ -11,12 +11,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 ### Changed
 - **Finding a route no longer tests every route.** The router keeps an index by exact URI and by the literal segments before the first placeholder, and only tests the routes that can match. The first registered route that matches still wins, and 404 and 405 work as before.
   - `luany optimize` / `Route::cache()` stores the index in the route cache file. Cache files written by earlier versions still load.
-- **Route parameters and static segments are matched decoded.** `/tags/S%C3%A3o%20Tom%C3%A9` gives the action `São Tomé`, and `Route::get('/sobre-nós')` matches what browsers send. An encoded `/` or NUL stays encoded. Remove any `rawurldecode()` of your own.
+- **Route parameters and static segments are matched decoded.** `/tags/S%C3%A3o%20Tom%C3%A9` gives the action `São Tomé`, and `Route::get('/sobre-nós')` matches what browsers send. An encoded `/` or NUL stays encoded. `$request->uri()` is still the path as sent: middleware that compares it with a text must decode it. Remove any `rawurldecode()` of your own.
+- Needs luany/framework 1.18 when used with it: 1.17 would ignore `vary` and share one page between visitors.
 - A route that uses the same parameter name twice (`/posts/{id}/comments/{id}`) throws when it is registered. It never matched before.
 
 ### Added
 - `Router::aroundAction()`: run something around the action, inside every middleware. luany/framework 1.18 uses it for the page cache.
-- `->cache(vary: ['cookie:currency', 'header:X-Country'])`: keep one page for each value of a cookie or header.
+- `->cache(vary: ['cookie:currency', 'header:X-Country', 'attribute:plan'])`: keep one page for each value of a cookie, a header or an attribute your middleware set.
 - `Request::rawBody()`, for signed webhooks; `Request::hasMalformedJson()`; `Request::attributes()`; `Request::trackReads()` / `reads()`.
 - `Route::resource(..., ['parameter' => 'comment'])` for nested resources.
 - `FileRateLimiter::prune()`; both rate limiters now delete windows that have ended.

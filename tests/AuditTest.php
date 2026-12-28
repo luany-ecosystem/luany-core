@@ -2,6 +2,7 @@
 
 namespace Luany\Core\Tests;
 
+use Luany\Core\Exceptions\RouteNotFoundException;
 use Luany\Core\Http\Request;
 use Luany\Core\Http\Response;
 use Luany\Core\Psr\PsrConverter;
@@ -237,5 +238,43 @@ class AuditTest extends TestCase
         }
         $this->assertLessThan(1100, count((new \ReflectionProperty($memory, 'store'))->getValue()));
         $this->assertSame(4, $memory->remaining('live', 5));
+    }
+
+    public function test_a_line_break_at_the_end_of_the_path_matches_no_literal_segment(): void
+    {
+        $router = new Router();
+        $router->addRoute('GET', '/p/{id}/edit', fn () => 'edit');
+        $this->assertSame('edit', $router->handle(new Request('GET', '/p/1/edit'))->getBody());
+
+        $this->expectException(RouteNotFoundException::class);
+        $router->handle(new Request('GET', '/p/1/edit%0A'));
+    }
+
+    public function test_reads_of_attributes_and_of_the_applications_middleware_are_noted(): void
+    {
+        $request = new Request('GET', '/', cookies: ['a' => '1'], server: ['REMOTE_ADDR' => '1.1.1.1']);
+        $request->trackReads();
+        $seen = null;
+        $reader = new class implements \Luany\Core\Middleware\MiddlewareInterface {
+            public function handle(Request $request, callable $next): Response
+            {
+                $request->setAttribute('a', $request->cookie('a'));
+
+                return $next($request);
+            }
+        };
+        (new \Luany\Core\Middleware\Pipeline())->send($request)
+            ->through([new \Luany\Core\Middleware\RateLimitMiddleware(new InMemoryRateLimiter()), $reader])
+            ->then(function (Request $request) use (&$seen): Response {
+                $seen = $request->reads();
+                $request->trackReads();
+                $request->attribute('a');
+                $request->attributes();
+
+                return Response::make('');
+            });
+
+        $this->assertSame(['cookie:a'], $seen, 'the address read by the rate limiter is not counted');
+        $this->assertSame(['attribute:a', 'attribute:*'], $request->reads());
     }
 }

@@ -537,7 +537,7 @@ class Router
             }
         }
 
-        return $this->patternCache[$uri] = '#^' . $pattern . '$#';
+        return $this->patternCache[$uri] = '#^' . $pattern . '$#D'; // D: a line break at the end is not the end
     }
 
     /**
