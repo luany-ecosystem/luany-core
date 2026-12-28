@@ -6,7 +6,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [Unreleased]
+## [1.6.1] — 2026-12-28
 
 ### Fixed
 - An invalid `Host` or another header the client sent made `$request->toPsr()` and PSR-15 middleware fail with the exception of the PSR-7 library, and the visitor got a 500. They now throw `BadRequestException`, which luany/framework 1.18.2 answers with 400. It extends `InvalidArgumentException`, as before.
