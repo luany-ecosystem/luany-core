@@ -58,7 +58,7 @@ class RouteCache
             $label = ($route['method'] ?? '?') . ' ' . ($route['uri'] ?? '?');
 
             if (!self::isExportable($route['action'])) {
-                $problems[] = "{$label}: closure actions cannot be cached — use [Controller::class, 'method'] or Route::view()";
+                $problems[] = "{$label}: closure actions (or closures and objects in a view's data) cannot be cached — use [Controller::class, 'method'] or Route::view()";
             }
 
             foreach ((array) ($route['middleware'] ?? []) as $middleware) {
@@ -103,6 +103,10 @@ class RouteCache
     {
         if ($value instanceof \Closure) {
             return false;
+        }
+
+        if ($value instanceof ViewAction) {
+            return self::isExportable($value->data);
         }
 
         if (is_object($value)) {

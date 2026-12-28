@@ -52,9 +52,16 @@ class RouteRegistrar
      *
      *   Route::get('/posts/{post}', [PostController::class, 'show'])->cache(ttl: 3600);
      *
+     * A page that reads a cookie or a header is not stored, because it could
+     * show one visitor's to the next, unless $vary names it: one page is then
+     * kept for each value.
+     *
+     *   ->cache(ttl: 600, vary: ['cookie:currency', 'header:X-Country'])
+     *
      * @param array<int, string> $tags
+     * @param array<int, string> $vary
      */
-    public function cache(int $ttl, array $tags = []): self
+    public function cache(int $ttl, array $tags = [], array $vary = []): self
     {
         if ($ttl < 1) {
             throw new \InvalidArgumentException('cache(): ttl must be at least 1 second.');
@@ -65,7 +72,13 @@ class RouteRegistrar
             }
         }
 
-        $this->route['cache'] = ['ttl' => $ttl, 'tags' => array_values($tags)];
+        foreach ($vary as $name) {
+            if (!is_string($name) || preg_match('/^(cookie|header):[^\s*]+$/', $name) !== 1) {
+                throw new \InvalidArgumentException("cache(): vary takes 'cookie:name' or 'header:Name'.");
+            }
+        }
+
+        $this->route['cache'] = ['ttl' => $ttl, 'tags' => array_values($tags)] + ($vary === [] ? [] : ['vary' => array_values($vary)]);
         return $this;
     }
 

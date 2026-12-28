@@ -29,6 +29,11 @@ class Request
     private array $cookies;
     /** @var array<string, mixed> Values attached while the request is handled (e.g. the matched route) */
     private array $attributes = [];
+    /** The body as it was sent; null: not known (the request was built by hand) */
+    private ?string $rawBody = null;
+    private bool $malformedJson = false;
+    /** @var array<string, true>|null What was read about the visitor since trackReads(); null: not tracking */
+    private ?array $reads = null;
 
     /** @var array<int, string> Trusted proxy IPs / CIDR ranges (IPv4 or IPv6) */
     private static array $trustedProxies = [];
@@ -71,43 +76,161 @@ class Request
         $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
 
         // Method override via hidden _method field (for HTML forms)
-        if ($method === 'POST' && isset($_POST['_method'])) {
-            $override = strtoupper($_POST['_method']);
-            if (in_array($override, ['PUT', 'PATCH', 'DELETE'], true)) {
-                $method = $override;
-            }
-        }
+        $sent   = $method;
+        $method = self::overriddenMethod($method, $_POST);
 
-        $uri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?? '/';
+        $uri = self::normalisePath((string) ($_SERVER['REQUEST_URI'] ?? '/'));
+        $uri = '/' . trim(self::stripBasePath($uri, (string) ($_SERVER['SCRIPT_NAME'] ?? '')), '/');
 
-        $uri = self::stripBasePath($uri, (string) ($_SERVER['SCRIPT_NAME'] ?? ''));
+        $body  = $_POST;
+        $files = $_FILES;
+        $type  = (string) ($_SERVER['CONTENT_TYPE'] ?? '');
+        $malformed = false;
 
-        $uri = '/' . trim($uri, '/');
-        if ($uri === '') $uri = '/'; // @phpstan-ignore identical.alwaysFalse
-
-        // Parse JSON body if Content-Type is application/json
-        $body = $_POST;
-        $contentType = $_SERVER['CONTENT_TYPE'] ?? '';
-        if (str_contains($contentType, 'application/json')) {
-            $raw = file_get_contents('php://input');
-            if ($raw) {
-                $decoded = json_decode($raw, true);
-                if (is_array($decoded)) {
-                    $body = $decoded;
+        if (self::isJson($type)) {
+            [$body, $malformed] = self::decodeJson((string) file_get_contents('php://input'));
+        } elseif (in_array($sent, ['PUT', 'PATCH', 'DELETE'], true)) {
+            // PHP only fills $_POST and $_FILES for POST.
+            if (stripos($type, 'application/x-www-form-urlencoded') === 0) {
+                parse_str((string) file_get_contents('php://input'), $body);
+            } elseif (stripos($type, 'multipart/form-data') === 0 && function_exists('request_parse_body')) {
+                try {
+                    [$body, $files] = request_parse_body(); // PHP 8.4+
+                } catch (\Throwable) {
+                    // malformed or too large: no fields, as for a POST
                 }
             }
         }
 
-        return new self(
+        $request = new self(
             method:  $method,
             uri:     $uri,
             query:   $_GET,
             body:    $body,
-            files:   $_FILES,
+            files:   $files,
             headers: self::parseHeaders(),
             server:  $_SERVER,
             cookies: $_COOKIE,
         );
+        $request->malformedJson = $malformed;
+
+        return $request;
+    }
+
+    /**
+     * The method a form asks for with its hidden _method field.
+     *
+     * @internal shared with Psr\PsrConverter
+     * @param array<int|string, mixed> $body
+     */
+    public static function overriddenMethod(string $method, array $body): string
+    {
+        $method   = strtoupper($method);
+        $override = $body['_method'] ?? null;
+        if ($method !== 'POST' || !is_string($override)) {
+            return $method;
+        }
+
+        $override = strtoupper($override);
+
+        return in_array($override, ['PUT', 'PATCH', 'DELETE'], true) ? $override : $method;
+    }
+
+    /**
+     * The path of a request target: "/a/b?c" → "/a/b".
+     *
+     * Not parse_url(), which fails on "/time/12:30" and reads the first
+     * segment of "//admin/users" as a host. Percent-encoded letters, digits
+     * and -._~ are decoded, as they mean the same (RFC 3986 §6.2.2.2), so
+     * "/%61dmin" is "/admin" for every path check; the rest stays encoded.
+     *
+     * @internal shared with Psr\PsrConverter
+     */
+    public static function normalisePath(string $target): string
+    {
+        $path = substr($target, 0, strcspn($target, '?#'));
+        $path = (string) preg_replace('#^[a-z][a-z0-9+.-]*://[^/]*#i', '', $path); // absolute form
+        $path = (string) preg_replace_callback(
+            '/%(?:2D|2E|3\d|[46][1-9A-F]|[57][0-9A]|5F|7E)/i',
+            static fn (array $m): string => rawurldecode($m[0]),
+            $path
+        );
+
+        return '/' . trim($path, '/');
+    }
+
+    /** @internal shared with Psr\PsrConverter */
+    public static function isJson(string $contentType): bool
+    {
+        return preg_match('#^\s*[\w.+-]+/(?:[\w.-]+\+)?json\s*(?:;|$)#i', $contentType) === 1;
+    }
+
+    /**
+     * @internal shared with Psr\PsrConverter
+     * @return array{0: array<int|string, mixed>, 1: bool} the fields, and whether the JSON was malformed
+     */
+    public static function decodeJson(string $raw): array
+    {
+        if (trim($raw) === '') {
+            return [[], false];
+        }
+        $decoded = json_decode($raw, true);
+
+        return [is_array($decoded) ? $decoded : [], json_last_error() !== JSON_ERROR_NONE];
+    }
+
+    /**
+     * The body exactly as it was sent, e.g. to check the signature of a webhook.
+     * Empty for multipart forms: PHP does not keep them.
+     */
+    public function rawBody(): string
+    {
+        return $this->rawBody ?? (string) file_get_contents('php://input');
+    }
+
+    /** @return $this */
+    public function setRawBody(string $body): self
+    {
+        $this->rawBody       = $body;
+        $this->malformedJson = self::isJson((string) $this->findHeader('Content-Type', '')) && self::decodeJson($body)[1];
+
+        return $this;
+    }
+
+    /** Whether the client said it sent JSON and it cannot be decoded (body() is empty then). */
+    public function hasMalformedJson(): bool
+    {
+        return $this->malformedJson;
+    }
+
+    // ── What a page read about its visitor ────────────────────────────────────
+
+    /**
+     * Note, from now on, which cookies and headers are read. The page cache
+     * uses it: a page that read something only this visitor has cannot be
+     * shared.
+     */
+    public function trackReads(): void
+    {
+        $this->reads = [];
+    }
+
+    /**
+     * What was read since trackReads(): "cookie:theme", "header:user-agent",
+     * "ip"; "cookie:*", "header:*" or "server:*" when everything was.
+     *
+     * @return list<string>
+     */
+    public function reads(): array
+    {
+        return array_keys($this->reads ?? []);
+    }
+
+    private function noteRead(string $what): void
+    {
+        if ($this->reads !== null) {
+            $this->reads[$what] = true;
+        }
     }
 
     // ── Method & URI ───────────────────────────────────────────────────────────
@@ -134,13 +257,20 @@ class Request
     public function isDelete(): bool { return $this->method === 'DELETE'; }
     public function isAjax(): bool
     {
-        return ($this->headers['X-Requested-With'] ?? '') === 'XMLHttpRequest';
+        $this->noteRead('header:x-requested-with');
+
+        return $this->isXmlHttpRequest();
     }
 
     public function expectsJson(): bool
     {
         $accept = $this->headers['Accept'] ?? '';
-        return str_contains($accept, 'application/json') || $this->isAjax();
+        return str_contains($accept, 'application/json') || $this->isXmlHttpRequest();
+    }
+
+    private function isXmlHttpRequest(): bool
+    {
+        return ($this->headers['X-Requested-With'] ?? '') === 'XMLHttpRequest';
     }
 
     // ── Input ─────────────────────────────────────────────────────────────────
@@ -169,7 +299,7 @@ class Request
     /** @return array<string, mixed> */
     public function all(): array
     {
-        return array_merge($this->query, $this->body);
+        return array_replace($this->query, $this->body); // keeps numeric names
     }
 
     /**
@@ -229,12 +359,22 @@ class Request
 
     public function hasFile(string $key): bool
     {
-        return isset($this->files[$key]) && $this->files[$key]['error'] === UPLOAD_ERR_OK;
+        $error = $this->files[$key]['error'] ?? null;
+
+        // name="photos[]": one error per file.
+        return $error === UPLOAD_ERR_OK || (is_array($error) && in_array(UPLOAD_ERR_OK, $error, true));
     }
 
     // ── Headers ───────────────────────────────────────────────────────────────
 
     public function header(string $key, mixed $default = null): mixed
+    {
+        $this->noteRead('header:' . strtolower(str_replace('_', '-', $key)));
+
+        return $this->findHeader($key, $default);
+    }
+
+    private function findHeader(string $key, mixed $default = null): mixed
     {
         // Case-insensitive lookup
         $normalized = $this->normalizeHeaderName($key);
@@ -249,6 +389,8 @@ class Request
     /** @return array<string, string> */
     public function headers(): array
     {
+        $this->noteRead('header:*');
+
         return $this->headers;
     }
 
@@ -280,12 +422,16 @@ class Request
     /** @return array<string, mixed> Server parameters ($_SERVER format). */
     public function serverParams(): array
     {
+        $this->noteRead('server:*');
+
         return $this->server;
     }
 
     /** @return array<string, mixed> All cookies. */
     public function cookies(): array
     {
+        $this->noteRead('cookie:*');
+
         return $this->cookies;
     }
 
@@ -293,11 +439,19 @@ class Request
 
     public function server(string $key, mixed $default = null): mixed
     {
+        if (str_starts_with($key, 'HTTP_')) {
+            $this->noteRead('header:' . strtolower(str_replace('_', '-', substr($key, 5))));
+        } elseif ($key === 'REMOTE_ADDR') {
+            $this->noteRead('ip');
+        }
+
         return $this->server[$key] ?? $default;
     }
 
     public function cookie(string $key, mixed $default = null): mixed
     {
+        $this->noteRead('cookie:' . $key);
+
         return $this->cookies[$key] ?? $default;
     }
 
@@ -310,6 +464,12 @@ class Request
         return array_key_exists($key, $this->attributes) ? $this->attributes[$key] : $default;
     }
 
+    /** @return array<string, mixed> */
+    public function attributes(): array
+    {
+        return $this->attributes;
+    }
+
     public function setAttribute(string $key, mixed $value): void
     {
         $this->attributes[$key] = $value;
@@ -317,6 +477,8 @@ class Request
 
     public function hasCookie(string $key): bool
     {
+        $this->noteRead('cookie:' . $key);
+
         return isset($this->cookies[$key]);
     }
 
@@ -332,6 +494,7 @@ class Request
      */
     public function ip(): string
     {
+        $this->noteRead('ip');
         $remote = (string) ($this->server['REMOTE_ADDR'] ?? '0.0.0.0');
 
         if (!$this->isFromTrustedProxy()) {
@@ -346,6 +509,8 @@ class Request
         $chain = array_reverse(array_map('trim', explode(',', $forwarded)));
 
         foreach ($chain as $candidate) {
+            // Some proxies add the port: "1.2.3.4:5555", "[2001:db8::1]:443".
+            $candidate = (string) preg_replace(['/^(\d+\.\d+\.\d+\.\d+):\d+$/', '/^\[(.+)\](?::\d+)?$/'], '$1', $candidate);
             if (filter_var($candidate, FILTER_VALIDATE_IP) === false) {
                 break; // malformed entry: stop trusting the rest of the chain
             }
@@ -404,7 +569,7 @@ class Request
      */
     private static function ipMatches(string $ip, array $ranges): bool
     {
-        $ipBin = @inet_pton($ip);
+        $ipBin = self::packedIp($ip);
         if ($ipBin === false) {
             return false;
         }
@@ -414,7 +579,11 @@ class Request
                 ? explode('/', $range, 2)
                 : [$range, null];
 
-            $subnetBin = @inet_pton($subnet);
+            if ($bits !== null && !ctype_digit($bits)) {
+                continue; // "10.0.0.0/" must not mean "everyone"
+            }
+
+            $subnetBin = self::packedIp($subnet);
             if ($subnetBin === false || strlen($subnetBin) !== strlen($ipBin)) {
                 continue;
             }
@@ -443,6 +612,16 @@ class Request
         }
 
         return false;
+    }
+
+    /** inet_pton(), with IPv4 addresses written as IPv6 ("::ffff:127.0.0.1") as IPv4. */
+    private static function packedIp(string $ip): string|false
+    {
+        $packed = @inet_pton($ip);
+
+        return is_string($packed) && strlen($packed) === 16 && str_starts_with($packed, str_repeat("\0", 10) . "\xff\xff")
+            ? substr($packed, 12)
+            : $packed;
     }
 
     /**
@@ -483,6 +662,8 @@ class Request
 
     public function userAgent(): string
     {
+        $this->noteRead('header:user-agent');
+
         return $this->server['HTTP_USER_AGENT'] ?? '';
     }
 

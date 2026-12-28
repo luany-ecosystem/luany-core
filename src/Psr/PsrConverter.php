@@ -15,6 +15,9 @@ use Psr\Http\Message\UploadedFileInterface;
  */
 final class PsrConverter
 {
+    /** PSR-7 attribute with the Luany request a PSR-7 request was made from. */
+    private const ORIGINAL = 'luany.request';
+
     // ── Request ─────────────────────────────────────────────────────────────
 
     public static function toPsrRequest(Request $request): ServerRequestInterface
@@ -24,7 +27,8 @@ final class PsrConverter
 
         $psr = Psr17::serverRequests()->createServerRequest($request->method(), $uri, $server)
             ->withQueryParams($request->queryParams())
-            ->withCookieParams($request->cookies());
+            ->withCookieParams($request->cookies())
+            ->withAttribute(self::ORIGINAL, $request);
 
         foreach ($request->headers() as $name => $value) {
             $psr = $psr->withHeader((string) $name, (string) $value);
@@ -33,8 +37,13 @@ final class PsrConverter
         $body = $request->body();
         $psr  = $psr->withParsedBody($body);
 
-        if ($body !== [] && str_contains(strtolower((string) $request->header('Content-Type', '')), 'json')) {
-            $psr = $psr->withBody(Psr17::streams()->createStream((string) json_encode($body)));
+        // The body as it was sent, so signatures still match; JSON again when the request was built by hand.
+        $raw = $request->rawBody();
+        if ($raw === '' && $body !== [] && Request::isJson((string) $request->header('Content-Type', ''))) {
+            $raw = (string) json_encode($body);
+        }
+        if ($raw !== '') {
+            $psr = $psr->withBody(Psr17::streams()->createStream($raw));
         }
 
         $files = self::toPsrFiles($request->files());
@@ -57,29 +66,49 @@ final class PsrConverter
             $body = is_object($body) ? get_object_vars($body) : [];
         }
 
-        if ($body === [] && str_contains(strtolower($psr->getHeaderLine('Content-Type')), 'json')) {
-            $stream = $psr->getBody();
-            if ($stream->isSeekable()) {
-                $stream->rewind();
-            }
-            $decoded = json_decode((string) $stream, true);
-            if (is_array($decoded)) {
-                $body = $decoded;
+        $stream = $psr->getBody();
+        if ($stream->isSeekable()) {
+            $stream->rewind();
+        }
+        $raw = $stream->isReadable() ? (string) $stream : '';
+        if ($body === [] && Request::isJson($psr->getHeaderLine('Content-Type'))) {
+            $body = Request::decodeJson($raw)[0];
+        }
+
+        $original = $psr->getAttribute(self::ORIGINAL);
+        $files    = self::fromPsrFiles($psr->getUploadedFiles());
+        if ($original instanceof Request) {
+            // name="photos[]" has no PSR-7 form here: PSR-15 middleware does not see it, the controller still does.
+            foreach ($original->files() as $field => $file) {
+                if (is_array($file['tmp_name'] ?? null)) {
+                    $files[$field] ??= $file;
+                }
             }
         }
 
-        $path = $psr->getUri()->getPath();
-
-        return new Request(
-            method:  $psr->getMethod(),
-            uri:     '/' . trim($path === '' ? '/' : $path, '/'),
+        $request = new Request(
+            method:  Request::overriddenMethod($psr->getMethod(), $body),
+            uri:     Request::normalisePath($psr->getUri()->getPath()),
             query:   $psr->getQueryParams(),
             body:    $body,
-            files:   self::fromPsrFiles($psr->getUploadedFiles()),
+            files:   $files,
             headers: $headers,
             server:  $psr->getServerParams(),
             cookies: $psr->getCookieParams(),
         );
+        $request->setRawBody($raw);
+
+        // What was attached before a PSR-15 middleware, and what it attached.
+        foreach ($original instanceof Request ? $original->attributes() : [] as $name => $value) {
+            $request->setAttribute($name, $value);
+        }
+        foreach ($psr->getAttributes() as $name => $value) {
+            if ($name !== self::ORIGINAL) {
+                $request->setAttribute((string) $name, $value);
+            }
+        }
+
+        return $request;
     }
 
     // ── Response ────────────────────────────────────────────────────────────

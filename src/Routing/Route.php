@@ -135,20 +135,22 @@ class Route
      * Options:
      *   ['only'   => ['index', 'show']]      — include only these actions
      *   ['except' => ['create', 'edit']]     — exclude these actions
+     *   ['parameter' => 'comment']           — {comment} instead of {id}, for nested resources
      */
     /** @param array<string, mixed> $options */
     public static function resource(string $name, string $controller, array $options = []): void
     {
         $base = '/' . trim($name, '/');
+        $item = $base . '/{' . (is_string($options['parameter'] ?? null) ? $options['parameter'] : 'id') . '}';
 
         $actions = [
             'index'   => ['GET',    $base,               'index'],
             'create'  => ['GET',    "{$base}/create",    'create'],
             'store'   => ['POST',   $base,               'store'],
-            'show'    => ['GET',    "{$base}/{id}",      'show'],
-            'edit'    => ['GET',    "{$base}/{id}/edit", 'edit'],
-            'update'  => ['PUT',    "{$base}/{id}",      'update'],
-            'destroy' => ['DELETE', "{$base}/{id}",      'destroy'],
+            'show'    => ['GET',    $item,               'show'],
+            'edit'    => ['GET',    "{$item}/edit"    , 'edit'],
+            'update'  => ['PUT',    $item,               'update'],
+            'destroy' => ['DELETE', $item,               'destroy'],
         ];
 
         $only   = is_array($options['only']   ?? null) ? $options['only']   : array_keys($actions);
@@ -165,7 +167,7 @@ class Route
 
         // Also register PATCH for update
         if (in_array('update', $only, true) && !in_array('update', $except, true)) {
-            self::patch("{$base}/{id}", [$controller, 'update']);
+            self::patch($item, [$controller, 'update']);
         }
     }
 

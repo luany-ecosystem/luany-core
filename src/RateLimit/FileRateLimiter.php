@@ -18,9 +18,9 @@ namespace Luany\Core\RateLimit;
  *   - Multi-server (load-balanced) environments — use a shared store (Redis, DB)
  *
  * Concurrency safety:
- *   Each read-modify-write cycle acquires an exclusive (LOCK_EX) flock().
- *   Requests that cannot acquire the lock within the default timeout will
- *   fail open (the attempt is allowed) to prevent deadlocks.
+ *   Each read-modify-write cycle holds an exclusive (LOCK_EX) flock().
+ *
+ * Expired files are deleted about once in 500 attempts.
  *
  * File format (JSON):
  *   { "hits": 5, "resetsAt": 1710000000 }
@@ -75,7 +75,39 @@ class FileRateLimiter implements RateLimiterInterface
             fclose($handle);
         }
 
+        if (random_int(1, 500) === 1) {
+            $this->prune();
+        }
+
         return $data['hits'] <= $maxAttempts;
+    }
+
+    /**
+     * Delete the files of windows that have ended.
+     *
+     * @return int files deleted
+     */
+    public function prune(): int
+    {
+        $deleted = 0;
+        foreach (glob($this->storagePath . '/rl_*.json') ?: [] as $file) {
+            $handle = @fopen($file, 'r');
+            if ($handle === false) {
+                continue;
+            }
+            // In use by an attempt: leave it for the next time.
+            if (flock($handle, LOCK_EX | LOCK_NB)) {
+                $data = json_decode((string) stream_get_contents($handle), true);
+                // An hour of margin: another process may have it open, about to start a new window.
+                if (is_array($data) && (int) ($data['resetsAt'] ?? 0) < time() - 3600) {
+                    $deleted += @unlink($file) ? 1 : 0;
+                }
+                flock($handle, LOCK_UN);
+            }
+            fclose($handle);
+        }
+
+        return $deleted;
     }
 
     public function remaining(string $key, int $maxAttempts): int
