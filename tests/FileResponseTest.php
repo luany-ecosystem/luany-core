@@ -5,6 +5,7 @@ namespace Luany\Core\Tests;
 use Luany\Core\Http\FileResponse;
 use Luany\Core\Http\Request;
 use Luany\Core\Http\Response;
+use Luany\Core\Routing\Router;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -51,6 +52,22 @@ final class FileResponseTest extends TestCase
         $this->assertSame('nosniff', $headers['X-Content-Type-Options']);
         $this->assertSame('', self::sent($this->ask([], 'HEAD')));
         $this->assertSame('10', $this->ask([], 'HEAD')->getHeaders()['Content-Length']);
+    }
+
+    public function test_head_through_the_router(): void
+    {
+        $router = new Router();
+        $router->addRoute('GET', '/f', fn () => Response::file($this->file));
+        $response = $router->handle($request = new Request('HEAD', '/f'));
+        $this->assertInstanceOf(FileResponse::class, $response);
+        foreach ([$response, $response->prepare($request)] as $answer) {
+            $this->assertSame(200, $answer->getStatusCode());
+            $this->assertSame('10', $answer->getHeaders()['Content-Length']);
+            $this->assertSame('', self::sent($answer));
+        }
+
+        $this->expectException(\LogicException::class);
+        $response->body('text');
     }
 
     /** @return array<string, array{string, int, string, ?string}> */

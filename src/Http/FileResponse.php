@@ -115,8 +115,14 @@ final class FileResponse extends Response
         return $body === false ? '' : $body;
     }
 
+    /** Only '' is accepted: the headers without the file, as the router answers HEAD. */
     public function body(string $body): Response
     {
+        if ($body === '') {
+            $this->length = 0;
+
+            return $this;
+        }
         throw new \LogicException('The body of a file response is the file: return another response instead.');
     }
 
