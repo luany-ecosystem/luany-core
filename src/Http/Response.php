@@ -119,6 +119,42 @@ class Response
         return new self($body, $status, $headers);
     }
 
+    /**
+     * Send a file, shown by the browser when it can. It is sent in pieces, so its
+     * size does not matter. Give its type: ['Content-Type' => 'image/png'].
+     *
+     * @param string|resource       $file a path, or a stream open for reading
+     * @param array<string, string> $headers
+     */
+    public static function file(mixed $file, array $headers = []): FileResponse
+    {
+        return new FileResponse($file, $headers);
+    }
+
+    /**
+     * Send a file for the browser to save.
+     *
+     * @param string|resource       $file
+     * @param string|null           $name the name it is saved with; null: that of the path
+     * @param array<string, string> $headers
+     */
+    public static function download(mixed $file, ?string $name = null, array $headers = []): FileResponse
+    {
+        $name ??= is_string($file) ? basename($file) : 'download';
+
+        return new FileResponse($file, ['Content-Disposition' => self::disposition('attachment', $name)] + $headers);
+    }
+
+    /** A Content-Disposition value, with names in any language. */
+    public static function disposition(string $type, string $name): string
+    {
+        $name  = trim((string) preg_replace('/[\x00-\x1F\x7F\/\\\\]+/', '_', $name));
+        $name  = $name === '' ? 'download' : $name;
+        $ascii = (string) preg_replace('/[^\x20-\x7E]+|["%]/', '_', $name);
+
+        return "{$type}; filename=\"{$ascii}\"" . ($ascii === $name ? '' : "; filename*=UTF-8''" . rawurlencode($name));
+    }
+
     public static function redirect(string $url, int $status = 302): self
     {
         return (new self('', $status))->header('Location', $url);
@@ -161,6 +197,16 @@ class Response
     public function header(string $name, string $value): self
     {
         $this->headers[$name] = $value;
+        return $this;
+    }
+
+    public function withoutHeader(string $name): self
+    {
+        foreach (array_keys($this->headers) as $key) {
+            if (strcasecmp((string) $key, $name) === 0) {
+                unset($this->headers[$key]);
+            }
+        }
         return $this;
     }
 
@@ -328,6 +374,11 @@ class Response
             }
         }
 
+        $this->sendBody();
+    }
+
+    protected function sendBody(): void
+    {
         echo $this->body;
     }
 }
