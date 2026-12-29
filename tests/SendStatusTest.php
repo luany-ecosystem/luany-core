@@ -25,10 +25,11 @@ final class SendStatusTest extends TestCase
                 usleep(50000);
             }
             $context = stream_context_create(['http' => ['ignore_errors' => true, 'follow_location' => 0]]);
-            foreach ([['WWW-Authenticate', 403], ['WWW-Authenticate', 401], ['Location', 202], ['Location', 201], ['Location', 303], ['X-Other', 404]] as [$name, $status]) {
+            foreach ([['WWW-Authenticate', 403], ['WWW-Authenticate', 401], ['WWW-Authenticate', 200], ['Location', 202], ['Location', 201], ['Location', 303], ['Location', 200, 302], ['X-Other', 404]] as $case) {
+                [$name, $status] = $case;
                 $this->assertSame('body', file_get_contents("http://{$address}/?status={$status}&name={$name}", false, $context));
                 /** @var list<string> $http_response_header */
-                $this->assertStringContainsString(" {$status} ", $http_response_header[0] . ' ', $name);
+                $this->assertStringContainsString(' ' . ($case[2] ?? $status) . ' ', $http_response_header[0] . ' ', $name);
                 $this->assertContains("{$name}: /x", $http_response_header);
             }
         } finally {

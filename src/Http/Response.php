@@ -365,9 +365,11 @@ class Response
             $text = self::$statusTexts[$this->statusCode] ?? 'Unknown';
             header("HTTP/{$this->protocolVersion} {$this->statusCode} {$text}", true, $this->statusCode);
 
+            // Given again with every header: PHP changes it to 401 for WWW-Authenticate and to 302 for
+            // Location. Location on a plain 200 stays a redirect: applications rely on it.
+            $status = $this->statusCode === 200 && isset(array_change_key_case($this->headers)['location']) ? 302 : $this->statusCode;
             foreach ($this->headers as $name => $value) {
-                // With the status: PHP changes it to 401 for WWW-Authenticate and to 302 for Location.
-                header("{$name}: {$value}", true, $this->statusCode);
+                header("{$name}: {$value}", true, $status);
             }
 
             foreach ($this->cookies as $cookie) {
