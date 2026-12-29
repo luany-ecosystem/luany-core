@@ -366,7 +366,8 @@ class Response
             header("HTTP/{$this->protocolVersion} {$this->statusCode} {$text}", true, $this->statusCode);
 
             foreach ($this->headers as $name => $value) {
-                header("{$name}: {$value}");
+                // With the status: PHP changes it to 401 for WWW-Authenticate and to 302 for Location.
+                header("{$name}: {$value}", true, $this->statusCode);
             }
 
             foreach ($this->cookies as $cookie) {

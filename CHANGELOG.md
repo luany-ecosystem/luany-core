@@ -6,6 +6,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [Unreleased]
+
+### Fixed
+- A response with `WWW-Authenticate` was always sent as 401, and one with `Location` as 302 unless it was 201 or a redirect. The status is now the one it was given.
+
 ## [1.7.0] — 2026-12-29
 
 ### Added
