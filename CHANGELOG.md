@@ -6,6 +6,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [Unreleased]
+
+### Added
+- **`Response::file($path)`** and **`Response::download($path, 'name.pdf')`** send a file, or an open stream, in pieces: a file of any size takes the same memory. The browser can ask for a part of it (seeking in a video, resuming a download), and gets a 304 when it has it already. Names in any language are kept.
+- `Response::disposition()` and `Response::withoutHeader()`.
+
 ## [1.6.1] — 2026-12-28
 
 ### Fixed
